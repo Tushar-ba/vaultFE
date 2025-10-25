@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vault AI Agent - LLM + Tool Calling</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            width: 100%;
+            max-width: 900px;
+            padding: 30px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .header h1 {
+            color: #333;
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            color: #666;
+            font-size: 1.1em;
+        }
+
+        .status {
+            text-align: center;
+            padding: 10px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            font-weight: bold;
+        }
+
+        .status.connected {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .chat-container {
+            background: #f8f9fa;
+            border-radius: 15px;
+            padding: 20px;
+            height: 500px;
+            overflow-y: auto;
+            margin-bottom: 20px;
+            border: 2px solid #e9ecef;
+        }
+
+        .message {
+            margin-bottom: 15px;
+            padding: 15px;
+            border-radius: 10px;
+            max-width: 85%;
+        }
+
+        .user-message {
+            background: #007bff;
+            color: white;
+            margin-left: auto;
+            text-align: right;
+        }
+
+        .agent-message {
+            background: white;
+            color: #333;
+            border: 1px solid #e9ecef;
+        }
+
+        .tool-call {
+            background: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeaa7;
+            font-size: 0.9em;
+            font-family: monospace;
+        }
+
+        .error-message {
+            background: #dc3545;
+            color: white;
+        }
+
+        .input-section {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .message-input {
+            flex: 1;
+            padding: 15px;
+            border: 2px solid #e9ecef;
+            border-radius: 10px;
+            font-size: 1em;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        .message-input:focus {
+            border-color: #007bff;
+        }
+
+        .send-btn {
+            background: #28a745;
+            color: white;
+            border: none;
+            padding: 15px 25px;
+            border-radius: 10px;
+            cursor: pointer;
+            font-size: 1em;
+            transition: background 0.3s;
+        }
+
+        .send-btn:hover {
+            background: #218838;
+        }
+
+        .send-btn:disabled {
+            background: #6c757d;
+            cursor: not-allowed;
+        }
+
+        .quick-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+
+        .quick-btn {
+            background: #6c757d;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.9em;
+            transition: background 0.3s;
+        }
+
+        .quick-btn:hover {
+            background: #5a6268;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            padding: 10px;
+            color: #666;
+        }
+
+        .loading.active {
+            display: block;
+        }
+
+        .tool-info {
+            background: #e7f3ff;
+            border-left: 4px solid #007bff;
+            padding: 10px;
+            margin: 10px 0;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 Vault AI Agent</h1>
+            <p>LLM + Tool Calling + MCP Integration</p>
+        </div>
+
+        <div id="status" class="status disconnected">
+            Disconnected from server
+        </div>
+
+        <!-- Mode Toggle and Wallet Connection -->
+        <div style="text-align: center; margin-bottom: 20px;">
+            <div style="display: flex; justify-content: center; gap: 10px; margin-bottom: 15px;">
+                <button id="agentModeBtn" class="send-btn" onclick="switchMode('agent')" style="background: #28a745;">
+                    🤖 Agent Mode
+                </button>
+                <button id="queryModeBtn" class="send-btn" onclick="switchMode('query')" style="background: #6c757d;">
+                    🔍 Query Mode
+                </button>
+            </div>
+            <div id="modeDescription" style="margin-bottom: 10px; padding: 10px; background: #e7f3ff; border-radius: 8px; font-size: 0.9em;">
+                <strong>Agent Mode:</strong> Trade tokens, get prices, buy/sell with MetaMask
+            </div>
+            <button id="connectWalletBtn" class="send-btn" onclick="connectWallet()" style="background: #007bff;">
+                🦊 Connect MetaMask
+            </button>
+            <div id="walletStatus" style="margin-top: 10px; color: #666; font-size: 0.9em;"></div>
+        </div>
+
+        <div class="quick-actions" id="quickActions">
+            <!-- Quick actions will be dynamically updated based on mode -->
+        </div>
+
+        <div class="chat-container" id="chatContainer">
+            <div class="message agent-message">
+                <strong>Vault AI Agent:</strong> Welcome! I have two modes:
+                <br><br>
+                <strong>🤖 Agent Mode (Current):</strong>
+                <ul style="margin-top: 10px;">
+                    <li>Get real-time token prices</li>
+                    <li>Calculate buy/sell costs</li>
+                    <li>Execute buy/sell with MetaMask</li>
+                </ul>
+                <strong>🔍 Query Mode:</strong>
+                <ul style="margin-top: 10px;">
+                    <li>Multi-chain blockchain analysis</li>
+                    <li>Transaction history across chains</li>
+                    <li>Token holdings & gas calculations</li>
+                </ul>
+                <p style="margin-top: 10px;">Switch modes using the buttons above!</p>
+            </div>
+        </div>
+
+        <div class="loading" id="loading">
+            🤖 AI is thinking and calling tools...
+        </div>
+
+        <div class="input-section">
+            <input type="text" id="messageInput" class="message-input" placeholder="Ask me about token prices, trading, or contract analysis...">
+            <button id="sendBtn" class="send-btn">Send</button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://unpkg.com/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+    <script>
+        let socket;
+        let isConnected = false;
+        let walletConnected = false;
+        let userAddress = null;
+        let currentMode = 'agent'; // 'agent' or 'query'
+
+        const statusEl = document.getElementById('status');
+        const chatContainer = document.getElementById('chatContainer');
+        const messageInput = document.getElementById('messageInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const loadingEl = document.getElementById('loading');
+
+        // Contract ABIs
+        const VAULT_ABI = [
+            "function buyStock(address _token, uint256 _amountInWholeTokens) public",
+            "function sellStock(address _token, uint256 _amountInWholeTokens) public"
+        ];
+        
+        const ERC20_ABI = [
+            "function approve(address spender, uint256 amount) public returns (bool)",
+            "function allowance(address owner, address spender) public view returns (uint256)"
+        ];
+
+        // Mode switching
+        function switchMode(mode) {
+            currentMode = mode;
+            
+            // Update button styles
+            const agentBtn = document.getElementById('agentModeBtn');
+            const queryBtn = document.getElementById('queryModeBtn');
+            const modeDesc = document.getElementById('modeDescription');
+            
+            if (mode === 'agent') {
+                agentBtn.style.background = '#28a745';
+                queryBtn.style.background = '#6c757d';
+                modeDesc.innerHTML = '<strong>Agent Mode:</strong> Trade tokens, get prices, buy/sell with MetaMask';
+                modeDesc.style.background = '#e7f3ff';
+                updateQuickActions('agent');
+            } else {
+                agentBtn.style.background = '#6c757d';
+                queryBtn.style.background = '#17a2b8';
+                modeDesc.innerHTML = '<strong>Query Mode:</strong> Multi-chain blockchain analysis, transaction history, gas calculations';
+                modeDesc.style.background = '#fff3cd';
+                updateQuickActions('query');
+            }
+            
+            addMessage('agent', `Switched to ${mode === 'agent' ? 'Agent' : 'Query'} Mode`);
+        }
+        
+        // Update quick action buttons based on mode
+        function updateQuickActions(mode) {
+            const quickActions = document.getElementById('quickActions');
+            
+            if (mode === 'agent') {
+                quickActions.innerHTML = `
+                    <button class="quick-btn" onclick="sendQuickMessage('What is the current price of Tesla token?')">Get Tesla Price</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('How much will it cost to buy 5 Tesla tokens?')">Calculate Buy Cost</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('Buy 5 Tesla tokens')">Buy 5 Tesla</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('Sell 3 Tesla tokens')">Sell 3 Tesla</button>
+                `;
+            } else {
+                quickActions.innerHTML = `
+                    <button class="quick-btn" onclick="sendQuickMessage('Show me the activity of 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55 across all chains')">Cross-Chain Activity</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('Calculate my total gas spend across all chains for the last 10 transactions for 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55')">Total Gas Spend</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('What tokens does 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55 hold across all chains?')">Token Holdings</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('Analyze this contract 0xB6C58FDB4BBffeD7B7224634AB932518a29e4C4b on sepolia testnet')">Analyze Contract</button>
+                    <button class="quick-btn" onclick="sendQuickMessage('Compare the activity of 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55 on Ethereum mainnet vs Sepolia testnet')">Compare Chains</button>
+                `;
+            }
+        }
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', function() {
+            initSocket();
+            setupEventListeners();
+            checkMetaMaskInstalled();
+            updateQuickActions('agent'); // Initialize with agent mode
+        });
+
+        // Check if MetaMask is installed
+        function checkMetaMaskInstalled() {
+            if (window.ethereum) {
+                document.getElementById('walletStatus').textContent = 'MetaMask detected. Click to connect.';
+            } else {
+                document.getElementById('walletStatus').innerHTML = '⚠️ MetaMask not detected. <a href="https://metamask.io/download/" target="_blank">Install MetaMask</a>';
+                document.getElementById('connectWalletBtn').disabled = true;
+            }
+        }
+
+        // Connect wallet
+        async function connectWallet() {
+            try {
+                if (!window.ethereum) {
+                    addMessage('error', 'MetaMask not detected. Please install MetaMask.');
+                    return;
+                }
+
+                const provider = new ethers.providers.Web3Provider(window.ethereum);
+                await provider.send("eth_requestAccounts", []);
+                const signer = provider.getSigner();
+                userAddress = await signer.getAddress();
+                walletConnected = true;
+
+                // Update UI
+                document.getElementById('connectWalletBtn').textContent = '✅ Connected';
+                document.getElementById('connectWalletBtn').style.background = '#28a745';
+                document.getElementById('connectWalletBtn').disabled = true;
+                document.getElementById('walletStatus').textContent = `Connected: ${userAddress.slice(0, 6)}...${userAddress.slice(-4)}`;
+
+                addMessage('agent', `✅ Wallet connected: ${userAddress}`);
+
+                // Notify server
+                socket.emit('wallet_connect', { address: userAddress });
+
+            } catch (error) {
+                console.error('Wallet connection error:', error);
+                addMessage('error', `Failed to connect wallet: ${error.message || 'Unknown error'}`);
+            }
+        }
+
+        function setupEventListeners() {
+            sendBtn.addEventListener('click', sendMessage);
+            messageInput.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    sendMessage();
+                }
+            });
+        }
+
+        function initSocket() {
+            socket = io('http://localhost:3002', {
+                transports: ['websocket', 'polling'],
+                timeout: 20000,
+                forceNew: true
+            });
+
+            socket.on('connect', function() {
+                isConnected = true;
+                updateStatus('connected', 'Connected to Vault AI Agent');
+                console.log('Connected to AI server');
+            });
+
+            socket.on('disconnect', function() {
+                isConnected = false;
+                updateStatus('disconnected', 'Disconnected from server');
+                console.log('Disconnected from server');
+            });
+
+            socket.on('status', function(data) {
+                console.log('Status update:', data);
+                addMessage('agent', `Connected to ${data.data.serverType} - Features: ${data.data.features.join(', ')}`);
+            });
+
+            socket.on('chat_response', function(data) {
+                console.log('Chat response:', data);
+                loadingEl.classList.remove('active');
+                
+                if (data.data && data.data.success) {
+                    // Show tool calls if any
+                    if (data.data.data.toolCalls && data.data.data.toolCalls.length > 0) {
+                        data.data.data.toolCalls.forEach(call => {
+                            addToolCall(call);
+                            
+                            // Check if this is a transaction preparation
+                            if (call.result && call.result.requiresMetaMask) {
+                                addTransactionButton(call.result);
+                            }
+                        });
+                    }
+                    
+                    // Show final response
+                    addMessage('agent', data.data.data.response);
+                    
+                    // Show iteration count
+                    if (data.data.data.iterations) {
+                        addToolInfo(`Completed in ${data.data.data.iterations} iteration(s)`);
+                    }
+                } else {
+                    addMessage('error', data.data?.error || 'Unknown error occurred');
+                }
+            });
+
+            socket.on('error', function(data) {
+                console.error('Socket error:', data);
+                loadingEl.classList.remove('active');
+                addMessage('error', data.data?.error || 'An error occurred');
+            });
+        }
+
+        function updateStatus(type, message) {
+            statusEl.className = `status ${type}`;
+            statusEl.textContent = message;
+        }
+
+        function addMessage(type, content) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${type}-message`;
+            
+            if (type === 'user') {
+                messageDiv.innerHTML = `<strong>You:</strong> ${content}`;
+            } else if (type === 'agent') {
+                messageDiv.innerHTML = `<strong>Agent:</strong> ${content.replace(/\n/g, '<br>')}`;
+            } else if (type === 'error') {
+                messageDiv.innerHTML = `<strong>Error:</strong> ${content}`;
+            }
+            
+            chatContainer.appendChild(messageDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        function addToolCall(call) {
+            const toolDiv = document.createElement('div');
+            toolDiv.className = 'message tool-call';
+            toolDiv.innerHTML = `
+                <strong>🔧 Tool Call:</strong> ${call.tool}<br>
+                <strong>Args:</strong> ${JSON.stringify(call.args)}<br>
+                <strong>Result:</strong> ${JSON.stringify(call.result).substring(0, 200)}${JSON.stringify(call.result).length > 200 ? '...' : ''}
+            `;
+            chatContainer.appendChild(toolDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        function addToolInfo(info) {
+            const infoDiv = document.createElement('div');
+            infoDiv.className = 'tool-info';
+            infoDiv.textContent = info;
+            chatContainer.appendChild(infoDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        async function sendMessage() {
+            const message = messageInput.value.trim();
+            if (!message) return;
+
+            addMessage('user', message);
+            messageInput.value = '';
+            loadingEl.classList.add('active');
+
+            if (currentMode === 'query') {
+                // Query Mode: Direct call to MCP server
+                try {
+                    const response = await fetch('http://localhost:3001/chat', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({ message: message })
+                    });
+
+                    const data = await response.json();
+                    loadingEl.classList.remove('active');
+
+                    if (data.success) {
+                        addMessage('agent', data.response || data.data?.response || 'Query completed successfully');
+                    } else {
+                        addMessage('error', data.error || 'Query failed');
+                    }
+                } catch (error) {
+                    loadingEl.classList.remove('active');
+                    addMessage('error', `MCP Query failed: ${error.message}. Make sure MCP server is running on port 3000.`);
+                }
+            } else {
+                // Agent Mode: Use WebSocket to AI agent
+                if (!isConnected) {
+                    loadingEl.classList.remove('active');
+                    addMessage('error', 'Not connected to AI Agent server');
+                    return;
+                }
+
+                socket.emit('chat_message', {
+                    message: message
+                });
+            }
+        }
+
+        function sendQuickMessage(message) {
+            if (currentMode === 'agent' && !isConnected) {
+                addMessage('error', 'Not connected to AI Agent server');
+                return;
+            }
+            messageInput.value = message;
+            sendMessage();
+        }
+
+        // Add transaction execution button
+        function addTransactionButton(txData) {
+            const buttonDiv = document.createElement('div');
+            buttonDiv.style.cssText = 'margin: 10px 0; padding: 15px; background: #28a745; border-radius: 10px;';
+            
+            const button = document.createElement('button');
+            button.textContent = `Execute ${txData.operation.toUpperCase()} Transaction with MetaMask`;
+            button.style.cssText = 'background: white; color: #28a745; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%;';
+            button.onclick = () => executeTransaction(txData);
+            
+            buttonDiv.appendChild(button);
+            chatContainer.appendChild(buttonDiv);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        // Execute transaction with MetaMask
+        async function executeTransaction(txData) {
+            try {
+                if (typeof ethers === 'undefined') {
+                    addMessage('error', 'Ethers.js library not loaded. Please refresh the page.');
+                    return;
+                }
+
+                if (!window.ethereum) {
+                    addMessage('error', 'MetaMask not detected. Please install MetaMask.');
+                    return;
+                }
+
+                addMessage('agent', '🔄 Connecting to MetaMask...');
+                
+                const provider = new ethers.providers.Web3Provider(window.ethereum);
+                await provider.send("eth_requestAccounts", []);
+                const signer = provider.getSigner();
+                userAddress = await signer.getAddress();
+                walletConnected = true;
+                
+                addMessage('agent', `✅ Wallet connected: ${userAddress}`);
+
+                // Execute each step
+                for (const step of txData.steps) {
+                    addMessage('agent', `📝 Step ${step.step}: ${step.description}`);
+                    
+                    if (step.action === 'approve_pyusd' || step.action === 'approve_token') {
+                        // Approve token
+                        const tokenContract = new ethers.Contract(step.contract, ERC20_ABI, signer);
+                        
+                        // Check current allowance
+                        const currentAllowance = await tokenContract.allowance(userAddress, step.spender);
+                        const requiredAmount = ethers.BigNumber.from(step.amount);
+                        
+                        if (currentAllowance.lt(requiredAmount)) {
+                            addMessage('agent', '🔓 Requesting approval...');
+                            const approveTx = await tokenContract.approve(step.spender, requiredAmount);
+                            addMessage('agent', '⏳ Waiting for approval confirmation...');
+                            await approveTx.wait();
+                            addMessage('agent', '✅ Approval confirmed!');
+                        } else {
+                            addMessage('agent', '✅ Sufficient allowance already exists');
+                        }
+                    } else if (step.action === 'buy_stock') {
+                        // Execute buy
+                        const vaultContract = new ethers.Contract(step.contract, VAULT_ABI, signer);
+                        addMessage('agent', '📝 Executing buy transaction...');
+                        const buyTx = await vaultContract.buyStock(
+                            step.params.token,
+                            ethers.BigNumber.from(step.params.amount)
+                        );
+                        addMessage('agent', '⏳ Waiting for transaction confirmation...');
+                        const receipt = await buyTx.wait();
+                        addMessage('agent', `✅ Buy transaction successful!\nTx Hash: ${receipt.transactionHash}`);
+                    } else if (step.action === 'sell_stock') {
+                        // Execute sell
+                        const vaultContract = new ethers.Contract(step.contract, VAULT_ABI, signer);
+                        addMessage('agent', '📝 Executing sell transaction...');
+                        const sellTx = await vaultContract.sellStock(
+                            step.params.token,
+                            ethers.BigNumber.from(step.params.amount)
+                        );
+                        addMessage('agent', '⏳ Waiting for transaction confirmation...');
+                        const receipt = await sellTx.wait();
+                        addMessage('agent', `✅ Sell transaction successful!\nTx Hash: ${receipt.transactionHash}`);
+                    }
+                }
+                
+                addMessage('agent', '🎉 All transactions completed successfully!');
+                
+            } catch (error) {
+                console.error('Transaction error:', error);
+                addMessage('error', `Transaction failed: ${error.message || 'Unknown error'}`);
+            }
+        }
+    </script>
+</body>
+</html>
+

@@ -7,12 +7,12 @@ import {
   Bot,
   User,
   Sparkles,
-  Zap,
-  TrendingUp,
   Shield,
   Loader2,
   AlertCircle,
   CheckCircle,
+  TrendingUp,
+  Zap,
   Wallet,
 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -33,7 +33,7 @@ import { ethers } from "ethers";
 // Extend Window interface for MetaMask
 declare global {
   interface Window {
-    ethereum?: any;
+    ethereum?: Record<string, unknown>;
   }
 }
 
@@ -48,12 +48,35 @@ const ERC20_ABI = [
   "function allowance(address owner, address spender) public view returns (uint256)"
 ];
 
+
+
 const Chat = () => {
   const { address, isConnected } = useAccount();
+  const [currentMode, setCurrentMode] = useState<'agent' | 'query'>('agent');
+  
+  // Helper function to generate unique message IDs
+  const generateMessageId = (prefix: string = 'msg') => {
+    return `${prefix}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+  };
+  
+  // Custom CSS for animation delays to avoid inline styles
+  useEffect(() => {
+    const styleElement = document.createElement('style');
+    styleElement.textContent = `
+      .animate-delay-1s { animation-delay: 1s !important; }
+      .animate-delay-150ms { animation-delay: 150ms !important; }
+      .animate-delay-300ms { animation-delay: 300ms !important; }
+    `;
+    document.head.appendChild(styleElement);
+    
+    return () => {
+      document.head.removeChild(styleElement);
+    };
+  }, []);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "1",
-      text: "Hello! I'm your IntelliVault AI Assistant powered by Gemini 2.0 Flash. I can help you with:\n\n📊 Token prices and market data\n💰 Buy/sell cost calculations with auto-execution\n🔍 Smart contract analysis\n📈 Transaction history\n🌐 Multi-chain blockchain data\n🚀 Automatic MetaMask transaction execution\n\n🌐 **Network Requirements**: Transactions work on Sepolia testnet. I'll automatically switch your MetaMask to the correct network.\n\nJust say 'Buy 5 Tesla tokens' or 'Sell 3 Tesla tokens' and I'll automatically execute the transaction through MetaMask!\n\nHow can I assist you today?",
+      text: "Hello! I'm your IntelliVault AI Assistant powered by Gemini 2.0 Flash. I have two modes:\n\n**🤖 Agent Mode (Current):**\n• Get real-time token prices\n• Calculate buy/sell costs\n• Execute buy/sell with MetaMask\n\n**🔍 Query Mode:**\n• Multi-chain blockchain analysis\n• Transaction history across chains\n• Token holdings & gas calculations\n\n🌐 **Network Requirements**: Transactions work on Sepolia testnet. I'll automatically switch your MetaMask to the correct network.\n\nSwitch modes using the toggle above! How can I assist you today?",
       sender: "agent",
       timestamp: new Date(),
     },
@@ -109,17 +132,23 @@ const Chat = () => {
 
     // Listen for chat responses
     aiAgentService.onMessage((response: ChatResponse) => {
+      console.log('📨 Received response in Chat component:', response);
       setIsTyping(false);
 
-      if (response.success && response.data) {
-        const agentMessage: ChatMessage = {
-          id: Date.now().toString(),
-          text: response.data.response,
-          sender: "agent",
-          timestamp: new Date(response.timestamp),
-          toolCalls: response.data.toolCalls,
-        };
-        setMessages((prev) => [...prev, agentMessage]);
+      try {
+        if (!response) {
+          throw new Error('Response is undefined');
+        }
+
+        if (response.success && response.data) {
+          const agentMessage: ChatMessage = {
+            id: `agent-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+            text: response.data.response || 'No response text available',
+            sender: "agent",
+            timestamp: response.timestamp ? new Date(response.timestamp) : new Date(),
+            toolCalls: response.data.toolCalls,
+          };
+          setMessages((prev) => [...prev, agentMessage]);
 
         // Process tool calls for better user experience
         if (response.data.toolCalls) {
@@ -129,6 +158,9 @@ const Chat = () => {
           response.data.toolCalls.forEach(call => {
             // Extract meaningful information from tool calls
             if (call.tool === 'get_token_price' && call.result && call.result.success) {
+              // Debug the actual structure of tool calls
+              console.log('🔍 Tool call structure:', JSON.stringify(call, null, 2));
+              // Temporarily use fixed name to test if this fixes the server error
               enhancedMessage = `The current Tesla token price is **$${call.result.price} ${call.result.currency}**.`;
             } else if (call.tool === 'calculate_buy_cost' && call.result && call.result.success) {
               enhancedMessage = `To buy ${call.args.amount || 'the requested'} tokens, it will cost **${call.result.totalCost} ${call.result.currency}**.`;
@@ -161,13 +193,23 @@ const Chat = () => {
         }
       } else {
         const errorMessage: ChatMessage = {
-          id: Date.now().toString(),
+          id: `error-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
           text: `❌ Error: ${response.error || "Unknown error occurred"}`,
           sender: "agent",
           timestamp: new Date(response.timestamp),
         };
         setMessages((prev) => [...prev, errorMessage]);
         setError(response.error || "Unknown error occurred");
+      }
+      } catch (error) {
+        console.error('❌ Error processing chat response:', error);
+        const fallbackMessage: ChatMessage = {
+          id: `fallback-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+          text: `❌ Error processing response: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          sender: "agent",
+          timestamp: new Date(),
+        };
+        setMessages((prev) => [...prev, fallbackMessage]);
       }
     });
 
@@ -209,44 +251,101 @@ const Chat = () => {
   // Notify agent when wallet connects
   useEffect(() => {
     if (isConnected && address && aiAgentService.isConnected()) {
-      // Could send wallet connection event to agent if needed
       console.log("Wallet connected:", address);
+      // Send wallet connection event to agent like HTML version
+      aiAgentService.notifyWalletConnection(address);
     }
   }, [isConnected, address]);
+
+  // Mode switching function
+  const switchMode = (mode: 'agent' | 'query') => {
+    setCurrentMode(mode);
+    
+    const modeMessage: ChatMessage = {
+      id: generateMessageId('mode'),
+      text: `Switched to ${mode === 'agent' ? 'Agent' : 'Query'} Mode`,
+      sender: "agent",
+      timestamp: new Date(),
+    };
+    setMessages((prev) => [...prev, modeMessage]);
+  };
 
   const handleSendMessage = async () => {
     if (!inputValue.trim()) return;
 
     const userMessage: ChatMessage = {
-      id: Date.now().toString(),
+      id: generateMessageId('user'),
       text: inputValue,
       sender: "user",
       timestamp: new Date(),
     };
 
     setMessages((prev) => [...prev, userMessage]);
+    const messageText = inputValue;
     setInputValue("");
     setIsTyping(true);
     setError(null);
 
     try {
-      if (aiAgentService.isConnected()) {
-        // Use WebSocket like the HTML version
-        await aiAgentService.sendMessage(inputValue);
-      } else {
-        // Fallback to HTTP
-        const response = await aiAgentService.sendMessageHTTP(inputValue);
-        setIsTyping(false);
+      if (currentMode === 'query') {
+        // Query Mode: Direct call to MCP server (like HTML version)
+        try {
+          const response = await fetch('http://localhost:3001/chat', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ message: messageText })
+          });
 
-        if (response.success && response.data) {
-          const agentMessage: ChatMessage = {
-            id: (Date.now() + 1).toString(),
-            text: response.data.response,
+          const data = await response.json();
+          setIsTyping(false);
+
+          if (data.success) {
+            const agentMessage: ChatMessage = {
+              id: generateMessageId('query-response'),
+              text: data.response || data.data?.response || 'Query completed successfully',
+              sender: "agent",
+              timestamp: new Date(),
+            };
+            setMessages((prev) => [...prev, agentMessage]);
+          } else {
+            throw new Error(data.error || 'Query failed');
+          }
+        } catch (error) {
+          setIsTyping(false);
+          const errorMessage = error instanceof Error ? error.message : 'MCP Query failed';
+          const errorResponse: ChatMessage = {
+            id: generateMessageId('query-error'),
+            text: `❌ ${errorMessage}. Make sure MCP server is running on port 3001.`,
             sender: "agent",
-            timestamp: new Date(response.timestamp),
-            toolCalls: response.data.toolCalls,
+            timestamp: new Date(),
           };
-          setMessages((prev) => [...prev, agentMessage]);
+          setMessages((prev) => [...prev, errorResponse]);
+        }
+      } else {
+        // Agent Mode: Use WebSocket to AI agent
+        if (aiAgentService.isConnected()) {
+          // Use WebSocket like the HTML version
+          console.log('📤 Sending message via WebSocket:', messageText);
+          console.log('🔍 Testing with simple message first...');
+          
+          // For debugging: try exact same message as HTML version
+          await aiAgentService.sendMessage(messageText);
+        } else {
+          // Fallback to HTTP
+          const response = await aiAgentService.sendMessageHTTP(messageText);
+          setIsTyping(false);
+
+          if (response.success && response.data) {
+            const agentMessage: ChatMessage = {
+              id: generateMessageId('agent-http'),
+              text: response.data.response,
+              sender: "agent",
+              timestamp: new Date(response.timestamp),
+              toolCalls: response.data.toolCalls,
+            };
+            setMessages((prev) => [...prev, agentMessage]);
 
           // Process tool calls for better user experience (HTTP mode)
           if (response.data.toolCalls) {
@@ -256,6 +355,9 @@ const Chat = () => {
             response.data.toolCalls.forEach(call => {
               // Extract meaningful information from tool calls
               if (call.tool === 'get_token_price' && call.result && call.result.success) {
+                // Debug the actual structure of tool calls (HTTP mode)
+                console.log('🔍 HTTP Tool call structure:', JSON.stringify(call, null, 2));
+                // Temporarily use fixed name to test if this fixes the server error
                 enhancedMessage = `The current Tesla token price is **$${call.result.price} ${call.result.currency}**.`;
               } else if (call.tool === 'calculate_buy_cost' && call.result && call.result.success) {
                 enhancedMessage = `To buy ${call.args.amount || 'the requested'} tokens, it will cost **${call.result.totalCost} ${call.result.currency}**.`;
@@ -285,19 +387,19 @@ const Chat = () => {
             // Update the agent message with enhanced content
             agentMessage.text = enhancedMessage;
           }
-        } else {
-          throw new Error(response.error || "Request failed");
+          } else {
+            throw new Error(response.error || "Request failed");
+          }
         }
       }
     } catch (err) {
       setIsTyping(false);
-      const errorMessage =
-        err instanceof Error ? err.message : "Failed to send message";
+      const errorMessage = err instanceof Error ? err.message : "Failed to send message";
       setError(errorMessage);
 
       const errorResponse: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        text: `❌ Error: ${errorMessage}. Please ensure the AI agent server is running on port 3002.`,
+        id: generateMessageId('send-error'),
+        text: `❌ Error: ${errorMessage}. Please ensure the ${currentMode === 'agent' ? 'AI agent server is running on port 3002' : 'MCP server is running on port 3001'}.`,
         sender: "agent",
         timestamp: new Date(),
       };
@@ -312,40 +414,97 @@ const Chat = () => {
     }
   };
 
-  const quickActions = [
-    {
-      label: "Hello Test",
-      icon: TrendingUp,
-      query: "Hello, how are you?",
-    },
-    {
-      label: "Tesla Token Price",
-      icon: TrendingUp,
-      query: "What's the current price of Tesla token?",
-    },
-    {
-      label: "Google Token Price",
-      icon: TrendingUp,
-      query: "What's the current price of Google token?",
-    },
-    {
-      label: "Microsoft Token Price",
-      icon: TrendingUp,
-      query: "What's the current price of Microsoft token?",
-    },
-    {
-      label: "Buy 5 Tesla",
-      icon: Zap,
-      query: "Buy 5 Tesla tokens",
-    },
-    {
-      label: "Sell 3 Tesla",
-      icon: TrendingUp,
-      query: "Sell 3 Tesla tokens",
-    },
-  ];
+  const getQuickActions = () => {
+    if (currentMode === 'agent') {
+      return [
+        {
+          label: "Tesla Token Price",
+          icon: TrendingUp,
+          query: "What's the current price of Tesla token?",
+        },
+        {
+          label: "Google Token Price",
+          icon: TrendingUp,
+          query: "What's the current price of Google token?",
+        },
+        {
+          label: "Microsoft Token Price",
+          icon: TrendingUp,
+          query: "What's the current price of Microsoft token?",
+        },
+        {
+          label: "Calculate Buy Cost",
+          icon: TrendingUp,
+          query: "How much will it cost to buy 5 Tesla tokens?",
+        },
+        {
+          label: "Buy 5 Tesla",
+          icon: Zap,
+          query: "Buy 5 Tesla tokens",
+        },
+        {
+          label: "Buy 5 Google",
+          icon: Zap,
+          query: "Buy 5 Google tokens",
+        },
+        {
+          label: "Buy 5 Microsoft",
+          icon: Zap,
+          query: "Buy 5 Microsoft tokens",
+        },
+        {
+          label: "Sell 3 Tesla",
+          icon: TrendingUp,
+          query: "Sell 3 Tesla tokens",
+        },
+        {
+          label: "Sell 3 Google",
+          icon: TrendingUp,
+          query: "Sell 3 Google tokens",
+        },
+        {
+          label: "Sell 3 Microsoft",
+          icon: TrendingUp,
+          query: "Sell 3 Microsoft tokens",
+        },
+      ];
+    } else {
+      return [
+        {
+          label: "Cross-Chain Activity",
+          icon: TrendingUp,
+          query: "Show me the activity of 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55 across all chains",
+        },
+        {
+          label: "Total Gas Spend",
+          icon: TrendingUp,
+          query: "Calculate my total gas spend across all chains for the last 10 transactions for 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55",
+        },
+        {
+          label: "Token Holdings",
+          icon: Zap,
+          query: "What tokens does 0x49f51e3C94B459677c3B1e611DB3E44d4E6b1D55 hold across all chains?",
+        },
+        {
+          label: "Analyze Contract",
+          icon: TrendingUp,
+          query: "Analyze this contract 0xB6C58FDB4BBffeD7B7224634AB932518a29e4C4b on sepolia testnet",
+        },
+      ];
+    }
+  };
 
   const handleQuickAction = (query: string) => {
+    if (currentMode === 'agent' && agentStatus !== "connected") {
+      const errorMessage: ChatMessage = {
+        id: generateMessageId('connection-error'),
+        text: "❌ Not connected to AI Agent server",
+        sender: "agent",
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+      return;
+    }
     setInputValue(query);
     setTimeout(() => handleSendMessage(), 100);
   };
@@ -561,10 +720,7 @@ const Chat = () => {
       <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute inset-0 bg-gradient-to-br from-background via-background/95 to-background opacity-90" />
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/10 rounded-full blur-[120px] animate-glow-pulse" />
-        <div
-          className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[#C754FF]/10 rounded-full blur-[120px] animate-glow-pulse"
-          style={{ animationDelay: "1s" }}
-        />
+        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[#C754FF]/10 rounded-full blur-[120px] animate-glow-pulse animate-delay-1s" />
         <svg className="absolute inset-0 w-full h-full opacity-5">
           <defs>
             <pattern
@@ -659,13 +815,12 @@ const Chat = () => {
 
             {/* Messages Area */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
-              {messages.map((message, index) => (
+              {messages.filter(message => message && message.id).map((message, index) => (
                 <div
                   key={message.id}
                   className={`flex gap-4 ${
                     message.sender === "user" ? "flex-row-reverse" : "flex-row"
                   } animate-slide-up`}
-                  style={{ animationDelay: `${index * 0.1}s` }}
                 >
                   <Avatar
                     className={`h-10 w-10 ${
@@ -689,16 +844,48 @@ const Chat = () => {
                         : "bg-gradient-to-br from-muted/80 to-muted backdrop-blur-sm border border-border/50"
                     }`}
                   >
-                    <p className="text-sm leading-relaxed whitespace-pre-wrap">
-                      {message.text}
-                    </p>
+                    <div className="text-sm leading-relaxed">
+                      {message?.text ? message.text.split('\n').map((line, index) => {
+                        if (line.includes('**') && line.includes('**')) {
+                          // Bold headers
+                          return (
+                            <div key={index} className="font-semibold text-primary mb-2 mt-3 first:mt-0">
+                              {line.replace(/\*\*/g, '')}
+                            </div>
+                          );
+                        } else if (line.startsWith('•') || line.startsWith('-')) {
+                          // Bullet points
+                          return (
+                            <div key={index} className="flex items-start gap-2 ml-2 mb-1">
+                              <span className="text-primary mt-1">•</span>
+                              <span>{line.substring(1).trim()}</span>
+                            </div>
+                          );
+                        } else if (line.match(/^\d+\./)) {
+                          // Numbered lists
+                          return (
+                            <div key={index} className="ml-2 mb-1">
+                              <span className="text-primary font-semibold mr-2">{line.match(/^\d+\./)?.[0]}</span>
+                              {line.replace(/^\d+\.\s*/, '')}
+                            </div>
+                          );
+                        } else if (line.trim()) {
+                          return (
+                            <div key={index} className="mb-1">
+                              {line}
+                            </div>
+                          );
+                        }
+                        return <div key={index} className="mb-1"></div>;
+                      }) : <div className="text-red-400">Error: Message content unavailable</div>}
+                    </div>
 
                     <div className="flex items-center gap-2 mt-3 pt-2 border-t border-white/10">
                       <span className="text-xs opacity-70">
-                        {message.timestamp.toLocaleTimeString([], {
+                        {message?.timestamp ? message.timestamp.toLocaleTimeString([], {
                           hour: "2-digit",
                           minute: "2-digit",
-                        })}
+                        }) : 'N/A'}
                       </span>
                       {message.sender === "agent" && (
                         <Badge
@@ -723,18 +910,9 @@ const Chat = () => {
                   <div className="bg-gradient-to-br from-muted/80 to-muted backdrop-blur-sm rounded-2xl p-4 border border-border/50 shadow-lg">
                     <div className="flex items-center gap-3">
                       <div className="flex gap-1.5">
-                        <div
-                          className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce"
-                          style={{ animationDelay: "0ms" }}
-                        />
-                        <div
-                          className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce"
-                          style={{ animationDelay: "150ms" }}
-                        />
-                        <div
-                          className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce"
-                          style={{ animationDelay: "300ms" }}
-                        />
+                        <div className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce" />
+                        <div className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce animate-delay-150ms" />
+                        <div className="w-2.5 h-2.5 bg-primary rounded-full animate-bounce animate-delay-300ms" />
                       </div>
                       {isExecutingTx && (
                         <span className="text-sm text-muted-foreground">
@@ -751,14 +929,14 @@ const Chat = () => {
             {/* Quick Actions */}
             {!isTyping &&
               messages.length <= 2 &&
-              agentStatus === "connected" && (
+              ((currentMode === 'agent' && agentStatus === "connected") || currentMode === 'query') && (
                 <div className="px-6 pb-4">
                   <p className="text-xs text-muted-foreground mb-3 flex items-center gap-2">
                     <Zap className="h-3 w-3" />
                     Quick Actions
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {quickActions.map((action) => (
+                    {getQuickActions().map((action) => (
                       <Button
                         key={action.label}
                         variant="outline"
@@ -808,8 +986,12 @@ const Chat = () => {
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
                     onKeyPress={handleKeyPress}
-                    placeholder="Ask about prices, buy/sell costs, contracts, or blockchain data..."
-                    disabled={agentStatus !== "connected"}
+                    placeholder={
+                      currentMode === 'agent' 
+                        ? "Ask about prices, buy/sell costs, contracts, or blockchain data..." 
+                        : "Ask about cross-chain analysis, transaction history, token holdings..."
+                    }
+                    disabled={(currentMode === 'agent' && agentStatus !== "connected")}
                     className="pr-12 bg-input/50 border-border/50 focus:border-primary/50 focus:bg-input transition-all duration-300 rounded-xl h-12 text-base shadow-inner disabled:opacity-50"
                   />
                   {inputValue && (
@@ -818,9 +1000,38 @@ const Chat = () => {
                     </span>
                   )}
                 </div>
+                
+                {/* Mode Toggle Switch */}
+                <div className="flex items-center gap-2">
+                  <div className="flex bg-muted/50 rounded-xl p-1 border border-border/50">
+                    <button
+                      onClick={() => switchMode('agent')}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-300 ${
+                        currentMode === 'agent'
+                          ? 'bg-gradient-to-r from-primary to-[#00BFFF] text-white shadow-md shadow-primary/30'
+                          : 'text-muted-foreground hover:text-foreground hover:bg-muted/30'
+                      }`}
+                    >
+                      <Bot className="h-3 w-3" />
+                      Agent
+                    </button>
+                    <button
+                      onClick={() => switchMode('query')}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-300 ${
+                        currentMode === 'query'
+                          ? 'bg-gradient-to-r from-[#17a2b8] to-[#20c997] text-white shadow-md shadow-[#17a2b8]/30'
+                          : 'text-muted-foreground hover:text-foreground hover:bg-muted/30'
+                      }`}
+                    >
+                      <Zap className="h-3 w-3" />
+                      Query
+                    </button>
+                  </div>
+                </div>
+
                 <Button
                   onClick={handleSendMessage}
-                  disabled={!inputValue.trim() || agentStatus !== "connected"}
+                  disabled={!inputValue.trim() || (currentMode === 'agent' && agentStatus !== "connected")}
                   size="lg"
                   className="shrink-0 h-12 px-6 bg-gradient-to-r from-primary to-[#00BFFF] hover:from-primary/90 hover:to-[#00BFFF]/90 shadow-lg shadow-primary/30 hover:shadow-xl hover:shadow-primary/40 transition-all duration-300 hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 rounded-xl"
                 >
@@ -829,10 +1040,32 @@ const Chat = () => {
                 </Button>
               </div>
               <div className="flex items-center justify-between mt-3">
-                <p className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Shield className="h-3 w-3" />
-                  AI responses are for informational purposes only
-                </p>
+                <div className="flex items-center gap-4">
+                  <p className="text-xs text-muted-foreground flex items-center gap-1">
+                    <Shield className="h-3 w-3" />
+                    AI responses are for informational purposes only
+                  </p>
+                  <Badge 
+                    variant="outline" 
+                    className={`text-xs px-2 py-1 ${
+                      currentMode === 'agent'
+                        ? 'border-primary/30 text-primary bg-primary/10'
+                        : 'border-[#17a2b8]/30 text-[#17a2b8] bg-[#17a2b8]/10'
+                    }`}
+                  >
+                    {currentMode === 'agent' ? (
+                      <>
+                        <Bot className="h-2.5 w-2.5 mr-1" />
+                        Agent Mode • {agentStatus === "connected" ? "Connected" : "Disconnected"}
+                      </>
+                    ) : (
+                      <>
+                        <Zap className="h-2.5 w-2.5 mr-1" />
+                        Query Mode • MCP Server
+                      </>
+                    )}
+                  </Badge>
+                </div>
                 <p className="text-xs text-muted-foreground flex items-center gap-1">
                   <Sparkles className="h-3 w-3" />
                   Powered by Gemini 2.0 Flash

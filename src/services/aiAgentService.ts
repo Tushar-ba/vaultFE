@@ -247,11 +247,43 @@ class AIAgentService {
     }
 
     console.log('💬 Sending message to agent:', message);
+    console.log('📊 Socket state - connected:', this.socket?.connected, 'id:', this.socket?.id);
+    
+    // Ensure we have a clean string without any extra characters
+    const cleanMessage = typeof message === 'string' ? message.trim() : String(message).trim();
+    
+    const messagePayload = { message: cleanMessage };
+    console.log('📤 Message payload being sent:', JSON.stringify(messagePayload));
+    
+    // Add a small delay to ensure the server is ready (like HTML version timing)
+    await new Promise(resolve => setTimeout(resolve, 100));
     
     // Use exact same format as working HTML version
-    this.socket.emit('chat_message', {
-      message: message
-    });
+    this.socket.emit('chat_message', messagePayload);
+    
+    console.log('✅ Message emitted successfully');
+  }
+
+  /**
+   * Notify agent of wallet connection (like HTML version)
+   */
+  notifyWalletConnection(address: string): void {
+    if (this.socket?.connected) {
+      console.log('📝 Notifying agent of wallet connection:', address);
+      this.socket.emit('wallet_connect', { address });
+    }
+  }
+
+  /**
+   * Send a simple test message to verify the connection
+   */
+  async sendTestMessage(): Promise<void> {
+    if (!this.socket?.connected) {
+      throw new Error('Not connected to AI agent.');
+    }
+
+    console.log('🧪 Sending test message...');
+    this.socket.emit('chat_message', { message: 'hello' });
   }
 
   /**
